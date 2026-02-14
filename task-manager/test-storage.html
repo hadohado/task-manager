@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Storage Test - Task Manager</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            max-width: 800px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .test-section {
+            background: white;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 { color: #333; }
+        h2 { color: #666; margin-top: 0; }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+        .success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+        .info { background: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover { background: #0056b3; }
+        .code {
+            background: #f4f4f4;
+            padding: 10px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+    <h1>🧪 Task Manager Storage Test</h1>
+
+    <div class="test-section">
+        <h2>1. Storage Availability Check</h2>
+        <div id="storage-check" class="status info">Running checks...</div>
+        <div class="code" id="storage-details"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>2. IndexedDB Test</h2>
+        <button onclick="testIndexedDB()">Test IndexedDB</button>
+        <div id="indexeddb-result" class="status info" style="display:none;"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>3. Database Operations Test</h2>
+        <button onclick="testDatabaseOps()">Run Full Test</button>
+        <div id="db-test-result" class="status info" style="display:none;"></div>
+        <div class="code" id="db-test-details" style="display:none;"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>4. Persistence Test</h2>
+        <button onclick="addTestTask()">Add Test Task</button>
+        <button onclick="checkTaskPersistence()">Check if Task Persists</button>
+        <button onclick="clearTestData()">Clear Test Data</button>
+        <div id="persistence-result" class="status info" style="display:none;"></div>
+    </div>
+
+    <script type="module">
+        // Check basic storage availability
+        function checkStorageAvailability() {
+            const results = {
+                localStorage: false,
+                indexedDB: false,
+                storageEstimate: null
+            };
+
+            // Check localStorage
+            try {
+                const test = '__storage_test__';
+                localStorage.setItem(test, test);
+                localStorage.removeItem(test);
+                results.localStorage = true;
+            } catch (e) {
+                results.localStorage = false;
+            }
+
+            // Check IndexedDB
+            results.indexedDB = typeof indexedDB !== 'undefined';
+
+            // Check storage estimate
+            if ('storage' in navigator && 'estimate' in navigator.storage) {
+                navigator.storage.estimate().then(estimate => {
+                    results.storageEstimate = {
+                        usage: estimate.usage || 0,
+                        quota: estimate.quota || 0,
+                        usagePercent: estimate.quota ? ((estimate.usage || 0) / estimate.quota * 100).toFixed(2) : 0
+                    };
+                    displayStorageResults(results);
+                });
+            } else {
+                displayStorageResults(results);
+            }
+        }
+
+        function displayStorageResults(results) {
+            const checkDiv = document.getElementById('storage-check');
+            const detailsDiv = document.getElementById('storage-details');
+
+            let status = 'success';
+            let message = '✅ All storage methods available';
+
+            if (!results.localStorage && !results.indexedDB) {
+                status = 'error';
+                message = '❌ No storage available';
+            } else if (!results.indexedDB) {
+                status = 'info';
+                message = '⚠️ IndexedDB not available, using localStorage only';
+            }
+
+            checkDiv.className = `status ${status}`;
+            checkDiv.textContent = message;
+
+            let details = `localStorage: ${results.localStorage ? '✅' : '❌'}\n`;
+            details += `IndexedDB: ${results.indexedDB ? '✅' : '❌'}\n`;
+
+            if (results.storageEstimate) {
+                const { usage, quota, usagePercent } = results.storageEstimate;
+                details += `\nStorage Usage: ${(usage / 1024 / 1024).toFixed(2)} MB / ${(quota / 1024 / 1024).toFixed(2)} MB (${usagePercent}%)`;
+            }
+
+            detailsDiv.textContent = details;
+        }
+
+        // Test IndexedDB operations
+        window.testIndexedDB = async function() {
+            const resultDiv = document.getElementById('indexeddb-result');
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'status info';
+            resultDiv.textContent = 'Testing IndexedDB...';
+
+            try {
+                // Try to open IndexedDB
+                const dbName = 'StorageTestDB';
+                const request = indexedDB.open(dbName, 1);
+
+                request.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains('test')) {
+                        db.createObjectStore('test');
+                    }
+                };
+
+                request.onsuccess = async (e) => {
+                    const db = e.target.result;
+
+                    // Test write
+                    const transaction = db.transaction(['test'], 'readwrite');
+                    const store = transaction.objectStore('test');
+                    const testData = new Uint8Array([1, 2, 3, 4, 5]);
+
+                    await new Promise((resolve, reject) => {
+                        const putRequest = store.put(testData, 'testKey');
+                        putRequest.onsuccess = resolve;
+                        putRequest.onerror = reject;
+                    });
+
+                    // Test read
+                    const readTransaction = db.transaction(['test'], 'readonly');
+                    const readStore = readTransaction.objectStore('test');
+                    const getData = await new Promise((resolve, reject) => {
+                        const getRequest = readStore.get('testKey');
+                        getRequest.onsuccess = () => resolve(getRequest.result);
+                        getRequest.onerror = reject;
+                    });
+
+                    // Clean up
+                    db.close();
+                    indexedDB.deleteDatabase(dbName);
+
+                    // Verify
+                    if (getData && getData.length === testData.length) {
+                        resultDiv.className = 'status success';
+                        resultDiv.textContent = '✅ IndexedDB test passed: Write and read operations successful';
+                    } else {
+                        resultDiv.className = 'status error';
+                        resultDiv.textContent = '❌ IndexedDB test failed: Data mismatch';
+                    }
+                };
+
+                request.onerror = () => {
+                    resultDiv.className = 'status error';
+                    resultDiv.textContent = `❌ IndexedDB test failed: ${request.error}`;
+                };
+
+            } catch (error) {
+                resultDiv.className = 'status error';
+                resultDiv.textContent = `❌ IndexedDB test error: ${error.message}`;
+            }
+        };
+
+        // Test database operations
+        window.testDatabaseOps = async function() {
+            const resultDiv = document.getElementById('db-test-result');
+            const detailsDiv = document.getElementById('db-test-details');
+            resultDiv.style.display = 'block';
+            detailsDiv.style.display = 'block';
+            resultDiv.className = 'status info';
+            resultDiv.textContent = 'Running database tests...';
+
+            let log = '';
+            const logMsg = (msg) => {
+                log += msg + '\n';
+                detailsDiv.textContent = log;
+            };
+
+            try {
+                // Import the database module
+                logMsg('1. Importing database module...');
+                const db = await import('/src/utils/database.ts');
+                logMsg('✅ Database module loaded');
+
+                // Initialize database
+                logMsg('\n2. Initializing database...');
+                await db.initDatabase();
+                logMsg('✅ Database initialized');
+
+                // Check storage status
+                logMsg('\n3. Checking storage status...');
+                const storageType = db.getStorageType();
+                const storageEnabled = db.isStorageEnabled();
+                logMsg(`Storage Type: ${storageType}`);
+                logMsg(`Storage Enabled: ${storageEnabled}`);
+
+                const storageInfo = await db.getStorageInfo();
+                logMsg(`Storage Info: ${JSON.stringify(storageInfo, null, 2)}`);
+
+                // Add a test task
+                logMsg('\n4. Adding test task...');
+                const testTask = {
+                    id: 'test-task-' + Date.now(),
+                    title: 'Storage Test Task',
+                    description: 'This is a test task to verify storage',
+                    completed: false,
+                    createdAt: new Date()
+                };
+                await db.addTask(testTask);
+                logMsg('✅ Test task added');
+
+                // Retrieve tasks
+                logMsg('\n5. Retrieving tasks...');
+                const tasks = await db.getAllTasks();
+                logMsg(`✅ Retrieved ${tasks.length} task(s)`);
+
+                const foundTask = tasks.find(t => t.id === testTask.id);
+                if (foundTask) {
+                    logMsg(`✅ Test task found: ${foundTask.title}`);
+                } else {
+                    throw new Error('Test task not found after adding');
+                }
+
+                // Update task
+                logMsg('\n6. Updating test task...');
+                await db.updateTask(testTask.id, { completed: true });
+                const updatedTasks = await db.getAllTasks();
+                const updatedTask = updatedTasks.find(t => t.id === testTask.id);
+                if (updatedTask && updatedTask.completed) {
+                    logMsg('✅ Test task updated successfully');
+                } else {
+                    throw new Error('Task update failed');
+                }
+
+                // Delete task
+                logMsg('\n7. Deleting test task...');
+                await db.deleteTask(testTask.id);
+                const finalTasks = await db.getAllTasks();
+                const deletedTask = finalTasks.find(t => t.id === testTask.id);
+                if (!deletedTask) {
+                    logMsg('✅ Test task deleted successfully');
+                } else {
+                    throw new Error('Task deletion failed');
+                }
+
+                logMsg('\n✅ ALL TESTS PASSED!');
+                resultDiv.className = 'status success';
+                resultDiv.textContent = '✅ All database operations tests passed successfully!';
+
+            } catch (error) {
+                logMsg(`\n❌ ERROR: ${error.message}`);
+                console.error('Database test error:', error);
+                resultDiv.className = 'status error';
+                resultDiv.textContent = `❌ Database test failed: ${error.message}`;
+            }
+        };
+
+        // Persistence tests
+        window.addTestTask = async function() {
+            const resultDiv = document.getElementById('persistence-result');
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'status info';
+            resultDiv.textContent = 'Adding test task...';
+
+            try {
+                const db = await import('/src/utils/database.ts');
+                await db.initDatabase();
+
+                const testTask = {
+                    id: 'persistence-test-task',
+                    title: 'Persistence Test Task',
+                    description: 'Refresh the page and check if this task persists',
+                    completed: false,
+                    createdAt: new Date()
+                };
+
+                await db.addTask(testTask);
+
+                resultDiv.className = 'status success';
+                resultDiv.textContent = '✅ Test task added! Now refresh the page and click "Check if Task Persists"';
+            } catch (error) {
+                resultDiv.className = 'status error';
+                resultDiv.textContent = `❌ Failed to add test task: ${error.message}`;
+            }
+        };
+
+        window.checkTaskPersistence = async function() {
+            const resultDiv = document.getElementById('persistence-result');
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'status info';
+            resultDiv.textContent = 'Checking for persisted task...';
+
+            try {
+                const db = await import('/src/utils/database.ts');
+                await db.initDatabase();
+
+                const tasks = await db.getAllTasks();
+                const persistedTask = tasks.find(t => t.id === 'persistence-test-task');
+
+                if (persistedTask) {
+                    resultDiv.className = 'status success';
+                    resultDiv.textContent = `✅ SUCCESS! Task persisted across page refresh!\nTitle: ${persistedTask.title}\nCreated: ${persistedTask.createdAt}`;
+                } else {
+                    resultDiv.className = 'status error';
+                    resultDiv.textContent = '❌ Persistence test task not found. Either it was not added, or storage is not working.';
+                }
+            } catch (error) {
+                resultDiv.className = 'status error';
+                resultDiv.textContent = `❌ Failed to check persistence: ${error.message}`;
+            }
+        };
+
+        window.clearTestData = async function() {
+            const resultDiv = document.getElementById('persistence-result');
+            resultDiv.style.display = 'block';
+            resultDiv.className = 'status info';
+            resultDiv.textContent = 'Clearing test data...';
+
+            try {
+                const db = await import('/src/utils/database.ts');
+                await db.initDatabase();
+                await db.deleteTask('persistence-test-task');
+
+                resultDiv.className = 'status success';
+                resultDiv.textContent = '✅ Test data cleared';
+            } catch (error) {
+                resultDiv.className = 'status error';
+                resultDiv.textContent = `❌ Failed to clear test data: ${error.message}`;
+            }
+        };
+
+        // Run initial checks on load
+        checkStorageAvailability();
+    </script>
+</body>
+</html>
