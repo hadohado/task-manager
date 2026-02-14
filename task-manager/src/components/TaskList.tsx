@@ -8,6 +8,7 @@ interface TaskListProps {
   onFilterChange: (filter: TaskFilter) => void;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
+  onUpdate: (id: string, updates: Partial<Task>) => void;
   onClearCompleted: () => void;
   stats: {
     total: number;
@@ -22,6 +23,7 @@ export const TaskList = ({
   onFilterChange,
   onToggle,
   onDelete,
+  onUpdate,
   onClearCompleted,
   stats,
 }: TaskListProps) => {
@@ -62,6 +64,7 @@ export const TaskList = ({
               task={task}
               onToggle={onToggle}
               onDelete={onDelete}
+              onUpdate={onUpdate}
             />
           ))}
         </div>

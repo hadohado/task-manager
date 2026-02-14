@@ -11,9 +11,26 @@ function App() {
     addTask,
     toggleTask,
     deleteTask,
+    updateTask,
     clearCompleted,
     stats,
+    isLoading,
+    storageStatus,
+    storageType,
   } = useTasks();
+
+  if (isLoading) {
+    return (
+      <div className="app">
+        <div className="app-container">
+          <div className="loading-screen">
+            <div className="loading-spinner"></div>
+            <p>Loading your tasks...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app">
@@ -23,6 +40,29 @@ function App() {
           <p className="app-subtitle">Stay organized, get things done</p>
         </header>
 
+        {storageType === 'indexeddb' && storageStatus === 'enabled' && (
+          <div className="storage-info success">
+            <strong>✓ Enhanced Storage Enabled:</strong> Using IndexedDB for larger capacity storage (50MB+).
+            Your tasks are safely persisted.
+          </div>
+        )}
+
+        {storageStatus !== 'enabled' && (
+          <div className={`storage-warning ${storageStatus === 'full' ? 'error' : 'warning'}`}>
+            {storageStatus === 'full' ? (
+              <>
+                <strong>⚠️ Storage Full:</strong> Your browser's storage is full.
+                Tasks will be saved in memory only and lost when you close the browser.
+              </>
+            ) : (
+              <>
+                <strong>ℹ️ Storage Disabled:</strong> Tasks are being saved in memory only.
+                They will be lost when you close the browser.
+              </>
+            )}
+          </div>
+        )}
+
         <AddTask onAdd={addTask} />
 
         <TaskList
@@ -31,6 +71,7 @@ function App() {
           onFilterChange={setFilter}
           onToggle={toggleTask}
           onDelete={deleteTask}
+          onUpdate={updateTask}
           onClearCompleted={clearCompleted}
           stats={stats}
         />

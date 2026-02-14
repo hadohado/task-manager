@@ -1,69 +1,144 @@
 import { useState, useEffect, useCallback } from 'react';
-import type { Task, TaskFilter } from '../types/task';
-
-const STORAGE_KEY = 'taskManager_tasks';
+import type { Task, TaskFilter, Priority } from '../types/task';
+import * as db from '../utils/database';
+import { migrateFromLocalStorage, cleanupOldStorage } from '../utils/migrate';
 
 export const useTasks = () => {
-  const [tasks, setTasks] = useState<Task[]>(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        return parsed.map((task: any) => ({
-          ...task,
-          createdAt: new Date(task.createdAt),
-          completedAt: task.completedAt ? new Date(task.completedAt) : undefined,
-        }));
-      } catch {
-        return [];
-      }
-    }
-    return [];
-  });
-
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [filter, setFilter] = useState<TaskFilter>('all');
+  const [isLoading, setIsLoading] = useState(true);
+  const [storageStatus, setStorageStatus] = useState<'enabled' | 'disabled' | 'full'>('enabled');
+  const [storageType, setStorageType] = useState<'indexeddb' | 'localstorage' | 'memory'>('memory');
 
+  // Load tasks from database on mount
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
-  }, [tasks]);
+    const loadTasks = async () => {
+      try {
+        // First, try to migrate existing tasks from old localStorage format
+        const migrationResult = await migrateFromLocalStorage();
 
-  const addTask = useCallback((title: string, description?: string) => {
+        if (migrationResult.success && migrationResult.migratedCount > 0) {
+          console.log(`Migrated ${migrationResult.migratedCount} tasks from localStorage to SQLite`);
+          // Clean up old storage after a brief delay to ensure migration was successful
+          setTimeout(() => cleanupOldStorage(), 2000);
+        }
+
+        // Load all tasks from database
+        const loadedTasks = await db.getAllTasks();
+        setTasks(loadedTasks);
+
+        // Get storage information
+        const storageInfo = await db.getStorageInfo();
+        setStorageType(storageInfo.type);
+        setStorageStatus(storageInfo.enabled ? 'enabled' : 'disabled');
+
+        console.log(`Storage: ${storageInfo.type.toUpperCase()}`, storageInfo);
+      } catch (error) {
+        console.error('Failed to load tasks:', error);
+        setStorageStatus('disabled');
+        setStorageType('memory');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    loadTasks();
+  }, []);
+
+  const addTask = useCallback(async (
+    title: string,
+    description?: string,
+    priority?: Priority,
+    dueDate?: Date
+  ) => {
     const newTask: Task = {
       id: crypto.randomUUID(),
       title,
       description,
       completed: false,
       createdAt: new Date(),
+      priority,
+      dueDate,
     };
-    setTasks((prev) => [newTask, ...prev]);
+
+    try {
+      await db.addTask(newTask);
+      setTasks((prev) => [newTask, ...prev]);
+
+      // Check storage status after adding
+      if (!db.isStorageEnabled()) {
+        setStorageStatus('full');
+      }
+    } catch (error) {
+      console.error('Failed to add task:', error);
+      // Still add to local state even if DB fails (in-memory mode)
+      setTasks((prev) => [newTask, ...prev]);
+      setStorageStatus('disabled');
+    }
   }, []);
 
-  const toggleTask = useCallback((id: string) => {
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === id
-          ? {
-              ...task,
-              completed: !task.completed,
-              completedAt: !task.completed ? new Date() : undefined,
-            }
-          : task
-      )
-    );
+  const toggleTask = useCallback(async (id: string) => {
+    const task = tasks.find((t) => t.id === id);
+    if (!task) return;
+
+    const updates = {
+      completed: !task.completed,
+      completedAt: !task.completed ? new Date() : undefined,
+    };
+
+    try {
+      await db.updateTask(id, updates);
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === id ? { ...task, ...updates } : task
+        )
+      );
+    } catch (error) {
+      console.error('Failed to toggle task:', error);
+      // Still update local state even if DB fails
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === id ? { ...task, ...updates } : task
+        )
+      );
+    }
+  }, [tasks]);
+
+  const deleteTask = useCallback(async (id: string) => {
+    try {
+      await db.deleteTask(id);
+      setTasks((prev) => prev.filter((task) => task.id !== id));
+    } catch (error) {
+      console.error('Failed to delete task:', error);
+      // Still delete from local state even if DB fails
+      setTasks((prev) => prev.filter((task) => task.id !== id));
+    }
   }, []);
 
-  const deleteTask = useCallback((id: string) => {
-    setTasks((prev) => prev.filter((task) => task.id !== id));
+  const updateTask = useCallback(async (id: string, updates: Partial<Task>) => {
+    try {
+      await db.updateTask(id, updates);
+      setTasks((prev) =>
+        prev.map((task) => (task.id === id ? { ...task, ...updates } : task))
+      );
+    } catch (error) {
+      console.error('Failed to update task:', error);
+      // Still update local state even if DB fails
+      setTasks((prev) =>
+        prev.map((task) => (task.id === id ? { ...task, ...updates } : task))
+      );
+    }
   }, []);
 
-  const updateTask = useCallback((id: string, updates: Partial<Task>) => {
-    setTasks((prev) =>
-      prev.map((task) => (task.id === id ? { ...task, ...updates } : task))
-    );
-  }, []);
-
-  const clearCompleted = useCallback(() => {
-    setTasks((prev) => prev.filter((task) => !task.completed));
+  const clearCompleted = useCallback(async () => {
+    try {
+      await db.deleteCompletedTasks();
+      setTasks((prev) => prev.filter((task) => !task.completed));
+    } catch (error) {
+      console.error('Failed to clear completed tasks:', error);
+      // Still clear from local state even if DB fails
+      setTasks((prev) => prev.filter((task) => !task.completed));
+    }
   }, []);
 
   const filteredTasks = tasks.filter((task) => {
@@ -89,5 +164,8 @@ export const useTasks = () => {
     updateTask,
     clearCompleted,
     stats,
+    isLoading,
+    storageStatus,
+    storageType,
   };
 };
